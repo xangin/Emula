@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -56,11 +57,12 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Manual cards: tap to toggle emulation, hold to edit, swipe left to delete. */
 public final class WatchActivity extends Activity {
-    private enum Screen { CARDS, EDITOR, DELETE, SETTINGS, SETUP, DIAGNOSTICS, RECEIVE, SEND_REPORT }
+    private enum Screen { CARDS, EDITOR, DELETE, SETTINGS, SCHEDULE, CLOCK, SETUP, DIAGNOSTICS, RECEIVE, SEND_REPORT }
     private enum Operation { START, STOP, RESTORE, PREPARE_REPORT, OTHER }
     private static final int RECEIVE_PERMISSION = 0x5744;
     private static final int REPORT_PERMISSION = 0x5745;
@@ -96,7 +98,8 @@ public final class WatchActivity extends Activity {
     private boolean resumed;
     private boolean coldStart;
     private final SharedPreferences.OnSharedPreferenceChangeListener sessionChanged = (prefs, key) -> {
-        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render();
+        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy
+                && (screen == Screen.CARDS || screen == Screen.SETTINGS)) render();
     };
     private LinearLayout content;
     private ScrollView scroll;
@@ -147,6 +150,7 @@ public final class WatchActivity extends Activity {
                 try { setupParent = Screen.valueOf(state.getString("setupParent", Screen.CARDS.name())); }
                 catch (IllegalArgumentException ignored) { setupParent = Screen.CARDS; }
             }
+            scheduleId = state.getString("scheduleId");
             editingId = state.getString("editingId");
             deletingId = state.getString("deletingId");
             nameDraft = state.getString("nameDraft", "");
@@ -177,6 +181,8 @@ public final class WatchActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        WatchNfcRuntime.WORK.execute(() -> WatchSwitchAlarm.arm(getApplicationContext()));
+        WatchSwitchAlarm.prefs(this).registerOnSharedPreferenceChangeListener(scheduleChanged);
         store.preferences.registerOnSharedPreferenceChangeListener(sessionChanged);
         clearResolvedPrerequisite();
         if (coldStart) {
@@ -206,6 +212,7 @@ public final class WatchActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        WatchSwitchAlarm.prefs(this).unregisterOnSharedPreferenceChangeListener(scheduleChanged);
         store.preferences.unregisterOnSharedPreferenceChangeListener(sessionChanged);
         cancelReceive();
         cancelReport();
@@ -225,6 +232,7 @@ public final class WatchActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("screen", screen.name());
         state.putString("setupParent", setupParent.name());
+        state.putString("scheduleId", scheduleId);
         state.putString("editingId", editingId);
         state.putString("deletingId", deletingId);
         state.putString("nameDraft", nameDraft);
@@ -257,7 +265,9 @@ public final class WatchActivity extends Activity {
         recovery = false;
         try {
             pending = store.load();
-            recovery = pending != null && (!pending.active || !Build.FINGERPRINT.equals(pending.firmware));
+            recovery = pending != null && (!pending.active || !Build.FINGERPRINT.equals(pending.firmware)
+                    || (pending.path == WatchNfcSession.Path.RAW_UID_ONLY
+                    && pending.isDue(pending.timerId, SystemClock.elapsedRealtime())));
         } catch (Exception failure) {
             recovery = true;
             message = getString(R.string.error, describe(failure));
@@ -309,6 +319,8 @@ public final class WatchActivity extends Activity {
         switch (screen) {
             case EDITOR: renderEditor(); break;
             case DELETE: renderDelete(); break;
+            case SCHEDULE: renderSchedule(); break;
+            case CLOCK: renderClock(); break;
             case SETTINGS: renderSettings(); break;
             case SETUP: renderSetup(); break;
             case DIAGNOSTICS: renderDiagnostics(); break;
@@ -393,6 +405,7 @@ public final class WatchActivity extends Activity {
             item.setAlpha(1f);
             item.setMinHeight(dp(64));
             item.setMaxLines(3);
+            item.setCompoundDrawablePadding(dp(6));
             item.setOnLongClickListener(view -> {
                 if (busy || face.isSliding()) return true;
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -421,9 +434,11 @@ public final class WatchActivity extends Activity {
         }
 
         void updateSelection() {
-            boolean active = pending != null && pending.active && card.id.equals(pending.cardId);
+            boolean active = !recovery && pending != null && pending.active && card.id.equals(pending.cardId);
             if (active == item.isSelected() && item.getContentDescription() != null) return;
             item.setSelected(active);
+            item.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    active ? R.drawable.ic_active_card : 0, 0, 0, 0);
             face.showSelection(active);
             item.setContentDescription(getString(active ? R.string.card_active_accessibility
                     : R.string.card_accessibility, card.name, Hex.bytes(card.uid)));
@@ -530,6 +545,7 @@ public final class WatchActivity extends Activity {
             runTask(() -> {
                 stopIfActive(id);
                 CardStore.delete(this, id);
+                WatchSwitchAlarm.remove(this, id);
                 WatchCardTileService.refresh(this);
                 return getString(R.string.deleted);
             }, () -> { deletingId = null; editingId = null; screen = Screen.CARDS; });
@@ -549,6 +565,9 @@ public final class WatchActivity extends Activity {
             if (requested == Operation.STOP) {
                 if (current == null || !current.cardId.equals(card.id)) return null;
                 requireNfc();
+                if (current.path == WatchNfcSession.Path.RAW_UID_ONLY) {
+                    evidence.append("\nExternal Reader Verification: UNVERIFIED (card stopped)\n");
+                }
                 session.restore();
                 return getString(R.string.restored);
             }
@@ -558,17 +577,18 @@ public final class WatchActivity extends Activity {
             WatchNfcSession.Path path = activationPath();
             if (path == null) {
                 throw new WatchUiError.Condition(WatchUiError.OEM_UNAVAILABLE,
-                        getString(R.string.emulation_unavailable));
+                        getString(WatchNfcRuntime.uidOnlySelected(this)
+                                ? R.string.uid_only_unavailable : R.string.emulation_unavailable));
             }
             boolean rawConsent = hasRawConsent();
-            if (path == WatchNfcSession.Path.RAW && !rawConsent) {
+            if (path.usesRaw() && !rawConsent) {
                 consentRequired[0] = true;
                 return null;
             }
             if (current != null) session.restore();
             session.activate(card.id, card.uid, path, rawConsent);
             return getString(R.string.active);
-        }, () -> { if (consentRequired[0]) confirmExperimentalRaw(card); }, requested);
+        }, () -> { if (consentRequired[0]) confirmExperimentalRaw(() -> toggleCard(card)); }, requested);
     }
 
     private WatchNfcSession.Path activationPath() {
@@ -579,7 +599,7 @@ public final class WatchActivity extends Activity {
         return WatchNfcRuntime.hasRawConsent(this);
     }
 
-    private void confirmExperimentalRaw(SavedCard card) {
+    private void confirmExperimentalRaw(Runnable onConsent) {
         if (rawConsentDialog != null || !resumed || isFinishing() || isDestroyed()) return;
         Dialog dialog = watchDialog(R.string.experimental_nfc, body -> {
             addText(body, getString(R.string.experimental_nfc_note), 14, Color.WHITE);
@@ -592,7 +612,7 @@ public final class WatchActivity extends Activity {
                         throw new IllegalStateException("Could not save experimental NFC consent");
                     }
                     return null;
-                }, () -> toggleCard(card));
+                }, onConsent);
             });
             button(body, getString(R.string.cancel), () -> rawConsentDialog.dismiss());
         });
@@ -613,13 +633,119 @@ public final class WatchActivity extends Activity {
                 null, Operation.RESTORE);
     }
 
+    private void selectUidOnlyProfile(boolean uidOnly) {
+        runTask(() -> {
+            if (store.load() != null) {
+                requireNfc();
+                session.restore();
+            }
+            WatchNfcRuntime.setUidOnlySelected(this, uidOnly);
+            WatchCardTileService.refresh(this);
+            return null;
+        }, null);
+    }
+
+    private String scheduleId;
+    private final SharedPreferences.OnSharedPreferenceChangeListener scheduleChanged = (prefs, key) -> {
+        if (resumed && !busy && screen == Screen.SCHEDULE) render();
+    };
+
+    private void renderSchedule() {
+        addText("定時切換", 18, Color.WHITE);
+        String last = WatchSwitchAlarm.prefs(this).getString("last", "");
+        if (!last.isEmpty()) addText("上次執行 " + last, 13, ACCENT);
+        if (!WatchNfcRuntime.uidOnlySelected(this) || !hasRawConsent()) {
+            addText("請選擇手錶調校版，並先手動啟用一次卡片完成授權。", 13, Color.YELLOW);
+        }
+        if (!WatchSwitchAlarm.exact(this)) {
+            addText("尚未允許精準鬧鐘，切換可能延遲。", 13, Color.YELLOW);
+            button("設定精準鬧鐘", () -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (RuntimeException unavailable) {
+                    android.widget.Toast.makeText(this, "請到系統設定允許鬧鐘與提醒", android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        for (SavedCard card : CardStore.getCards(this)) {
+            button(card.name + "\n" + WatchSwitchAlarm.label(this, card.id), () -> {
+                scheduleId = card.id;
+                navigate(Screen.CLOCK);
+            });
+        }
+        if (CardStore.getCards(this).isEmpty()) addText(getString(R.string.empty), 14, Color.WHITE);
+        addText("依手錶當地時間切換。每張卡可設一個時間。手錶鎖定或延遲達 15 分鐘時會略過。", 13, Color.LTGRAY);
+        button("返回", this::navigateBack);
+    }
+
+    private android.widget.NumberPicker clockWheel(LinearLayout row, int max, int value, String label) {
+        android.widget.NumberPicker picker = new android.widget.NumberPicker(this);
+        picker.setMinValue(0);
+        picker.setMaxValue(max);
+        picker.setFormatter(n -> String.format(java.util.Locale.ROOT, "%02d", n));
+        picker.setValue(value);
+        picker.setContentDescription(label);
+        picker.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        row.addView(picker, new LinearLayout.LayoutParams(0, dp(108), 1));
+        return picker;
+    }
+
+    private void renderClock() {
+        SavedCard card = findCard(scheduleId);
+        if (card == null) {
+            addText(getString(R.string.card_missing), 14, Color.WHITE);
+            button("返回", this::navigateBack);
+            return;
+        }
+        addText(card.name, 16, ACCENT);
+        addText("小時　　分鐘", 13, Color.WHITE);
+        java.time.LocalDateTime saved = WatchSwitchAlarm.time(this, card.id);
+        java.time.LocalTime initial = saved == null ? java.time.LocalTime.now().plusMinutes(5) : saved.toLocalTime();
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.NumberPicker hour = clockWheel(row, 23, initial.getHour(), "小時");
+        android.widget.NumberPicker minute = clockWheel(row, 59, initial.getMinute(), "分鐘");
+        button("下次執行一次", () -> saveTime(card.id, hour.getValue(), minute.getValue(), false));
+        button("每天執行", () -> saveTime(card.id, hour.getValue(), minute.getValue(), true));
+        if (saved != null) button("取消這張卡的排程", () -> runTask(() -> {
+            WatchSwitchAlarm.remove(this, card.id);
+            return "已取消排程";
+        }, () -> screen = Screen.SCHEDULE));
+        button("返回", this::navigateBack);
+    }
+
+    private void saveTime(String id, int hour, int minute, boolean daily) {
+        runTask(() -> {
+            requireCard(id);
+            WatchSwitchAlarm.save(this, id, java.time.LocalTime.of(hour, minute), daily);
+            return "已儲存排程";
+        }, () -> screen = Screen.SCHEDULE);
+    }
+
     private void renderSettings() {
         addText(getString(R.string.settings), 18, Color.WHITE);
+        boolean uidOnly = WatchNfcRuntime.uidOnlySelected(this);
+        int currentLabel = uidOnly ? R.string.profile_uid_only : R.string.profile_legacy;
+        int alternative = uidOnly ? R.string.profile_legacy : R.string.profile_uid_only;
+        addText(getString(R.string.mode_current, getString(currentLabel)), 16, ACCENT);
+        button("定時切換", () -> navigate(Screen.SCHEDULE));
+        if (pending != null && pending.path == WatchNfcSession.Path.RAW_UID_ONLY) {
+            if (!recovery) addText(getString(R.string.uid_only_controller_verified, pending.testUid), 14, ACCENT);
+            button(getString(R.string.restore), this::stopEmulation);
+        }
+        addText(getString(R.string.mode_watch_help), 13, Color.WHITE);
+        addText(getString(R.string.mode_original_help), 13, Color.LTGRAY);
+        if (pending == null || pending.path != WatchNfcSession.Path.RAW_UID_ONLY) {
+            button(getString(R.string.mode_switch, getString(alternative)), () -> selectUidOnlyProfile(!uidOnly));
+        }
+        if (uidOnly) addText(getString(R.string.compact_controls), 13, Color.LTGRAY);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
         if (hasRawConsent()) button(getString(R.string.disable_experimental), () -> runTask(() -> {
             WatchNfcSession.Pending current = store.load();
-            if (current != null && current.path == WatchNfcSession.Path.RAW) {
+            if (current != null && current.path.usesRaw()) {
                 requireNfc();
                 session.restore();
             }
@@ -627,7 +753,7 @@ public final class WatchActivity extends Activity {
                     .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
             return getString(R.string.experimental_disabled);
         }, null));
-        addText(getString(R.string.controls), 13, Color.LTGRAY);
+        if (!uidOnly) addText(getString(R.string.controls), 13, Color.LTGRAY);
         addText(getString(R.string.support_scope), 12, Color.LTGRAY);
         addText(BuildConfig.VERSION_NAME, 11, Color.GRAY);
         button(getString(R.string.back), this::navigateBack);
@@ -691,7 +817,13 @@ public final class WatchActivity extends Activity {
         button(getString(R.string.prepare_report), () -> prepareReport(null));
         button(getString(R.string.send_report), this::beginReportTransfer);
         button(getString(R.string.back), this::navigateBack);
+        addText(hasPermission() ? "已取得 NFC 設定權限" : "需要 ADB 授權", 13, Color.WHITE);
+        addText(recovery ? "需要還原 NFC" : pending == null ? "目前已停止" : "正在模擬", 13, ACCENT);
+        if (reportText.isEmpty()) return;
         TextView report = addText(reportText, 11, Color.LTGRAY);
+        report.setVisibility(View.GONE);
+        button("顯示或收合原始技術紀錄", () ->
+                report.setVisibility(report.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         report.setGravity(Gravity.START);
         report.setTypeface(Typeface.MONOSPACE);
         report.setTextIsSelectable(true);
@@ -753,7 +885,9 @@ public final class WatchActivity extends Activity {
                 case RECOVERY: reason = R.string.error_recovery; break;
                 default: reason = R.string.error_generic;
             }
-            addText(body, getString(reason), 14, Color.WHITE);
+            String detail = message;
+            addText(body, reason == R.string.error_generic && detail.matches("錯誤：.*[一-龥].*")
+                    ? detail : getString(reason), 14, Color.WHITE);
             if (!reportText.isEmpty()) button(body, getString(R.string.send_report), this::beginReportTransfer);
             if (uiError == WatchUiError.RECOVERY) button(body, getString(R.string.restore), () -> {
                 dismissError(); stopEmulation();
@@ -874,6 +1008,8 @@ public final class WatchActivity extends Activity {
         if (busy) return;
         hideKeyboard();
         if (screen == Screen.CARDS) finish();
+        else if (screen == Screen.CLOCK) navigate(Screen.SCHEDULE);
+        else if (screen == Screen.SCHEDULE) navigate(Screen.SETTINGS);
         else if (screen == Screen.SETUP) navigate(setupParent);
         else navigate(screen == Screen.DIAGNOSTICS ? Screen.SETTINGS : Screen.CARDS);
     }
@@ -1156,6 +1292,8 @@ public final class WatchActivity extends Activity {
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
                 .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
+                .append("\nSelected Profile: ").append(getString(WatchNfcRuntime.uidOnlySelected(this)
+                        ? R.string.profile_uid_only : R.string.profile_legacy))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
                 .append("\nAvailable activation path: ").append(activationPath())
@@ -1284,6 +1422,6 @@ public final class WatchActivity extends Activity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private static String describe(Throwable failure) {
-        return failure.getMessage() == null ? failure.toString() : failure.getMessage();
+        return WatchNfcRuntime.userError(failure);
     }
 }

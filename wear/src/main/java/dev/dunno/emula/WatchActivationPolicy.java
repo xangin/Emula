@@ -6,7 +6,13 @@ final class WatchActivationPolicy {
 
     static WatchNfcSession.Path select(int sdk, boolean watch, boolean oem,
             boolean rawApi, boolean pollingControl) {
+        return select(sdk, watch, oem, rawApi, pollingControl, false);
+    }
+
+    static WatchNfcSession.Path select(int sdk, boolean watch, boolean oem,
+            boolean rawApi, boolean pollingControl, boolean uidOnly) {
         if (sdk < 35 || !watch) return null;
+        if (uidOnly) return rawApi && pollingControl ? WatchNfcSession.Path.RAW_UID_ONLY : null;
         if (oem) return WatchNfcSession.Path.OEM;
         return rawApi && pollingControl ? WatchNfcSession.Path.RAW : null;
     }

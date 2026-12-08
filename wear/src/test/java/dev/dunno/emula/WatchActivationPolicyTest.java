@@ -51,6 +51,15 @@ public class WatchActivationPolicyTest {
         }
     }
 
+    @Test public void explicitUidOnlyRequiresRawAndNeverFallsBackToOtherProfiles() {
+        assertEquals(WatchNfcSession.Path.RAW_UID_ONLY,
+                WatchActivationPolicy.select(36, true, false, true, true, true));
+        assertEquals(WatchNfcSession.Path.RAW_UID_ONLY,
+                WatchActivationPolicy.select(36, true, true, true, true, true));
+        assertNull(WatchActivationPolicy.select(36, true, true, false, true, true));
+        assertNull(WatchActivationPolicy.select(36, true, false, true, false, true));
+    }
+
     @Test public void oemRemainsPrimaryWithoutRawApiOrConsent() {
         assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(35, true, true, false, false));
         assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, true, true));

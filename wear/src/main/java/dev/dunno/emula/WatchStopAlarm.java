@@ -89,6 +89,10 @@ public final class WatchStopAlarm extends BroadcastReceiver {
         WatchNfcSession.Pending pending = store.load();
         if (pending == null || !pending.isDue(id, SystemClock.elapsedRealtime())) return 0;
         StringBuilder evidence = new StringBuilder();
+        boolean uidOnly = pending.path == WatchNfcSession.Path.RAW_UID_ONLY;
+        if (uidOnly) {
+            evidence.append("External Reader Verification: UNVERIFIED (timer elapsed)\n");
+        }
         Exception problem = null;
         try {
             WatchNfcRuntime.requireNfc(context, android.nfc.NfcAdapter.getDefaultAdapter(context));
@@ -96,7 +100,12 @@ public final class WatchStopAlarm extends BroadcastReceiver {
         } catch (Exception failure) {
             problem = failure; // The recovery record remains available for a manual Stop.
         }
-        WatchNfcRuntime.recordTileResult(context, "TILE AUTO-STOP", evidence, problem);
+        WatchNfcRuntime.recordTileResult(context, uidOnly ? "UID ONLY AUTO-RESTORE" : "TILE AUTO-STOP",
+                evidence, problem);
+        if (uidOnly) {
+            WatchCardTileService.refresh(context);
+            return 0;
+        }
         int tileId = WatchNfcRuntime.tilePreferences(context).getInt("lastStartTile", -1);
         if (problem != null || !pending.active) {
             WatchCardTileService.refresh(context, tileId);

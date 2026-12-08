@@ -1,6 +1,7 @@
 package dev.dunno.emula;
 
 import org.junit.Test;
+import java.util.List;
 import static org.junit.Assert.*;
 
 public class WatchTileActionTest {
@@ -25,15 +26,30 @@ public class WatchTileActionTest {
         assertFalse(stop.applies(8, "card:a", active));
     }
 
-    @Test public void timerIsOptionalAndOnlyChangesWhileIdle() {
-        int seconds = 0;
-        for (int expected : new int[]{3, 5, 10, 30, 0}) {
-            seconds = WatchTileAction.nextDuration(seconds);
-            assertEquals(expected, seconds);
-        }
-        WatchTileAction timer = new WatchTileAction(WatchTileAction.Kind.TIMER, 1, "a");
-        assertFalse(timer.applies(1, "a", new WatchNfcSession.Pending(
-                WatchNfcSession.Path.RAW, "fw", "original", "a", false)));
+    @Test public void directSwitchRequiresCurrentRevisionAndHealthySession() {
+        WatchTileAction start = new WatchTileAction(WatchTileAction.Kind.START, 7, "b");
+        WatchNfcSession.Pending active = new WatchNfcSession.Pending(WatchNfcSession.Path.RAW_UID_ONLY,
+                "fw", "snapshot", "a", true);
+        assertTrue(start.applies(7, "b", active));
+        assertFalse(start.applies(6, "b", active));
+        assertFalse(start.applies(7, "", active));
+        assertFalse(start.applies(7, "b", new WatchNfcSession.Pending(
+                WatchNfcSession.Path.RAW_UID_ONLY, "fw", "snapshot", "a", false)));
+        assertNull(WatchTileAction.parse("TIMER:7:a"));
+        assertNull(WatchTileAction.parse("SELECT:7:b"));
+    }
+
+    @Test public void twoPositionsStayStableAndAlwaysIncludeTheActiveCard() {
+        SavedCard a = new SavedCard("a", "A", new byte[4]);
+        SavedCard b = new SavedCard("b", "B", new byte[4]);
+        SavedCard c = new SavedCard("c", "C", new byte[4]);
+        List<SavedCard> cards = List.of(a, b, c);
+        assertEquals(List.of(a, b), WatchTileAction.visible(cards, null));
+        assertEquals(List.of(a, b), WatchTileAction.visible(cards, new WatchNfcSession.Pending(
+                WatchNfcSession.Path.RAW_UID_ONLY, "fw", "snapshot", "b", true)));
+        assertEquals(List.of(a, c), WatchTileAction.visible(cards, new WatchNfcSession.Pending(
+                WatchNfcSession.Path.RAW_UID_ONLY, "fw", "snapshot", "c", true)));
+        assertEquals(List.of(a), WatchTileAction.visible(List.of(a), null));
     }
 
     @Test public void cachedStartAfterDeadlineRequiresTheOriginalSessionToHaveEnded() {

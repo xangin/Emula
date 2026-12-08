@@ -72,7 +72,7 @@ android {
     namespace = "dev.dunno.emula"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.dunno.emula"
+        applicationId = "io.github.xangin.emula.wear"
         minSdk = 35
         targetSdk = 36
         versionCode = 10008
@@ -95,6 +95,7 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            versionNameSuffix = "-tw.1"
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
         }

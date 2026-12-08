@@ -850,11 +850,12 @@ final class LegacyNfcController {
         }
     }
 
-    private static final class RawNciSession implements AutoCloseable, ConfigurationIo {
+    static final class RawNciSession implements AutoCloseable, ConfigurationIo {
         final NfcAdapter adapter;
         final Method sendMethod;
         final Method unregisterMethod;
         final Object callback;
+        private final boolean strictReadback;
 
         volatile int expectedGid = -1;
         volatile int expectedOid = -1;
@@ -863,14 +864,19 @@ final class LegacyNfcController {
         volatile RawOperationReport.RequestRecord activeRequest;
 
         private RawNciSession(NfcAdapter adapter, Method sendMethod,
-                Method unregisterMethod, Object callback) {
+                Method unregisterMethod, Object callback, boolean strictReadback) {
             this.adapter = adapter;
             this.sendMethod = sendMethod;
             this.unregisterMethod = unregisterMethod;
             this.callback = callback;
+            this.strictReadback = strictReadback;
         }
 
         static RawNciSession open(NfcAdapter adapter) throws Exception {
+            return open(adapter, false);
+        }
+
+        static RawNciSession open(NfcAdapter adapter, boolean strictReadback) throws Exception {
             Class<?> callbackClass = Class.forName(
                     "android.nfc.NfcAdapter$NfcVendorNciCallback");
             Method sendMethod = findMethod(adapter.getClass(), "sendVendorNciMessage",
@@ -914,7 +920,7 @@ final class LegacyNfcController {
             Object callback = Proxy.newProxyInstance(callbackClass.getClassLoader(),
                     new Class<?>[] {callbackClass}, handler);
             RawNciSession session = new RawNciSession(
-                    adapter, sendMethod, unregisterMethod, callback);
+                    adapter, sendMethod, unregisterMethod, callback, strictReadback);
             holder[0] = session;
             invoke(adapter, registerMethod, (Executor) Runnable::run, callback);
             return session;
@@ -1016,7 +1022,7 @@ final class LegacyNfcController {
             byte[] response = send(CORE_GET_CONFIG_OID, payload, request);
             requireControllerSuccess("CORE_GET_CONFIG", response, request);
             try {
-                return RawNciCodec.parseGetConfigResponse(response);
+                return RawNciCodec.parseGetConfigResponse(response, strictReadback);
             } catch (IllegalArgumentException malformed) {
                 request.failure = "malformed GET_CONFIG response: " + malformed.getMessage();
                 throw new IllegalStateException(request.failure, malformed);

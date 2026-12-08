@@ -1,132 +1,39 @@
-# Emula
+# Emula TW｜Wear OS 繁體中文版
 
-Read, save, and emulate NFC-A card UIDs on compatible Android devices, without root.
+在手錶上點一下卡片就能啟用 NFC 模擬。你可以把常用的兩張卡放在資訊磚上，也可以設定每天自動切換的時間。
 
-Emula is free, with no ads, accounts, analytics, subscriptions, or cloud storage.
-Cards stay on the device. It reproduces the UID only: card memory, cryptographic
-keys, authentication, and protected application data are not copied.
+本專案由 [Emula](https://github.com/ch3sh1re/Emula) 衍生，由社群獨立維護。感謝原作者 ch3sh1re 開放原始碼。
 
-[Google Play](https://play.google.com/store/apps/details?id=dev.dunno.emula) ·
-[Compatibility](docs/compatibility.md) · [Wear OS](wear/README.md) ·
-[Changelog](CHANGELOG.md) · [GPLv3](LICENSE)
+**[下載手錶 APK](https://github.com/xangin/Emula/releases/latest) · [第一次安裝教學](wear/README.md) · [版本說明](RELEASE.md)**
 
-**Current sources** — Android phones 1.0.53 (73) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
+## 這個版本改了什麼？
 
-## Background
+| 功能 | 使用方式 |
+| --- | --- |
+| 繁體中文介面 | 卡片管理、權限提示、設定與資訊磚皆使用繁體中文。 |
+| 手錶調校版 | 使用所選卡號，縮小寫入範圍，保留裝置原本的 NFC 通訊設定。設定中也可選用 Emula 原版方式。 |
+| 雙卡資訊磚 | 直接點選卡片切換。使用中的卡片會顯示綠色圓勾和外框，再點一次就會停止。 |
+| 定時切換 | 每張卡可設定一個時間，選擇執行一次或每天執行。 |
+| 自動還原 | 停止或切換卡片時會還原先前備份的 NFC 設定。若看到還原提示，請先完成還原。 |
 
-Emula began with wanting to use an Android phone instead of carrying a physical
-NFC access card, without rooting the phone. The
-[original announcement on r/NFC](https://www.reddit.com/r/NFC/comments/1wvof7a/i_built_emula_nfc_uid_emulation_app_on_android_15/)
-describes how the project started and includes early compatibility reports and
-feedback.
+## 適用裝置
 
-## Features
+需要具備 NFC 的 Android 15（API 35）以上 Wear OS 手錶，以及韌體支援的 NFC 控制介面。第一次安裝需要電腦透過 ADB 授權，無需 Root。
 
-- Read an NFC-A card or enter a 4-, 7-, or 10-byte UID manually.
-- Save, name, edit, and search multiple cards locally.
-- Tap a card to activate it; tap again to restore ordinary NFC operation.
-- Use launcher shortcuts, home screen widgets, and a Quick Settings tile on phones.
-- Start or stop a saved card from the Emula cards tile on Wear OS, with an optional auto-stop timer.
-- Import and export named UIDs as CSV through Android's file picker or sharing.
-- Send saved cards to a paired watch over direct encrypted Bluetooth. Tap
-  the circular arrows on the watch, then choose Send all cards to watch on the phone.
-  Cards keep their phone colors, and matching UIDs keep their watch names. Both apps
-  need Nearby devices access. See [card transfer](docs/watch-transfer.md).
-- Prepare read-only NFC diagnostics and explicitly transfer watch reports to the
-  paired phone for review, copying or sharing. See [diagnostics](docs/watch-diagnostics.md).
-- Use the standalone Wear OS app on Android 15+ watches with the required NFC
-  capabilities. OEM emulation is primary; experimental raw fallback requires
-  firmware-specific approval and a complete saved configuration for restoration.
+調校功能曾在 Samsung Galaxy Watch7（SM-L310、Android 16）上測試。其他型號、韌體和讀卡機的相容性可能不同。僅供使用本人有權使用的卡片。功能範圍限於 NFC-A 卡號模擬，涉及卡片資料、金鑰或加密驗證的系統可能無法使用。
 
-Long UIDs can be stored and passed to the controller, but external-reader
-confirmation currently covers four-byte UIDs. Support depends on the device,
-firmware, and reader; an Android version or successful API call alone is not proof.
+## 開始使用
 
-## Requirements and setup
+1. 依照[安裝教學](wear/README.md)安裝 **Emula TW** 並授權。
+2. 在手錶點「＋」新增卡片，或依照[手機傳卡教學](wear/README.md#5-加入卡片)，從原版 Emula 手機 App 透過藍牙傳送。
+3. 點卡片啟用。第一次使用時請閱讀並確認韌體授權提示。
+4. 在手錶的資訊磚清單加入「Emula TW 卡片」，即可快速切換。
+5. 需要自動切換時，到「設定 → 定時切換」選擇卡片與時間。
 
-- Android 15 / API 35 or newer.
-- Compatible NFC hardware and firmware; see the [device notes](docs/compatibility.md).
-- A one-time `WRITE_SECURE_SETTINGS` permission grant through ADB.
+商店版與 Emula TW 各自儲存卡片。切換 App 前請先停止模擬。手機可繼續使用原版 Emula。
 
-Install Emula, enable USB or wireless debugging, connect ADB, and run:
+## 原始碼與授權
 
-```sh
-adb shell pm grant dev.dunno.emula android.permission.WRITE_SECURE_SETTINGS
-```
+本分支於 2026 年 12 月修改 Wear OS 版本，基於 [上游原始碼](https://github.com/ch3sh1re/Emula/tree/648dd2562cdf1cc2061294d0ca2409fed3b856f9)。本次提供手錶 APK。原作者的手機程式碼、歷史文件與授權聲明一併保留。
 
-The app detects the permission without a restart. For the debug phone build, use
-`dev.dunno.emula.debug` instead. Wear OS installation and package names are described
-in the [watch guide](wear/README.md).
-
-Add or scan a card, save it, and tap it to activate. Tap the active card again to
-stop. Switching cards replaces the active UID. Emula does not automatically
-reactivate a card after process restart, reboot, or NFC being switched off.
-
-Use Emula with cards and readers you own or are authorized to test. A system that
-checks card authentication or data beyond the UID may not accept UID emulation.
-
-## Build from source
-
-Use JDK 17 and Android SDK Platform 36. Install the SDK packages requested by Gradle
-if they are missing. Open the project in Android Studio, or set `ANDROID_HOME` to
-your SDK directory and run the checked-in Gradle wrapper:
-
-```sh
-./gradlew --no-daemon --max-workers=2 :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell pm grant dev.dunno.emula.debug android.permission.WRITE_SECURE_SETTINGS
-```
-
-Debug builds need no private signing files. Additional modules:
-
-```sh
-./gradlew --no-daemon --max-workers=2 :wear:assembleDebug :wear-diagnostics:assembleDebug
-```
-
-The watch diagnostics app performs read-only checks and is separate from the
-watch emulator. See [wear-diagnostics/README.md](wear-diagnostics/README.md).
-
-To build your own signed release, copy `keystore.properties.example` to
-`keystore.properties` and point it to your own keystore. The original signing key
-and passwords are not part of this repository.
-
-```sh
-./gradlew :app:assembleRelease :app:bundleRelease
-```
-
-## Verification and contributions
-
-```sh
-./gradlew --no-daemon --max-workers=2 \
-  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
-  :wear:testDebugUnitTest :wear:lintDebug :wear:assembleDebug \
-  :wear-diagnostics:lintDebug :wear-diagnostics:assembleDebug
-```
-
-These checks do not prove hardware compatibility. NFC changes also require a
-scoped physical-device check and external-reader evidence. See
-[CONTRIBUTING.md](CONTRIBUTING.md) and the [code map](docs/code-map.md).
-
-Report a problem through the repository's issue tracker or the app's NFC
-diagnostics email action. Include the app version, model, firmware, activation
-path, and reader behavior. Review reports before posting: they can contain card
-UIDs and other device information. Nothing is sent automatically.
-
-## Repository history
-
-The initial public copy retained the dates and ordering of cleaned development
-history. Later source refreshes are imported onto that public history without
-merging private reports, build output, signing artifacts or internal task material.
-The first retained snapshot is Emula 1.0.9, dated October 5, 2026.
-See [HISTORY.md](HISTORY.md).
-
-## License
-
-Copyright (C) 2026 dunno.
-
-Emula's original code is licensed under the GNU General Public License, version 3
-only (`GPL-3.0-only`). See [LICENSE](LICENSE). Third-party components retain their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The application privacy policy is available
-[here](https://sites.google.com/view/emula-privacy-policy).
+本專案依 [GNU GPL 第 3 版](LICENSE) 發布。各項第三方元件請參閱[授權聲明](THIRD_PARTY_NOTICES.md)。

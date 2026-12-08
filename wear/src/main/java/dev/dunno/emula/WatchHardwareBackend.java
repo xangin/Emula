@@ -1,10 +1,11 @@
 package dev.dunno.emula;
 
 import android.content.Context;
+import android.nfc.NfcAdapter;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Arrays;
 
 /** OEM first, with explicit experimental raw activation and exact snapshot restoration. */
 final class WatchHardwareBackend implements WatchNfcSession.Backend {
@@ -18,12 +19,20 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
     }
 
     @Override
-    public String snapshot() throws Exception {
+    public String snapshot(WatchNfcSession.Path path, byte[] uid) throws Exception {
         if (WatchActivationPolicy.select(android.os.Build.VERSION.SDK_INT,
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
                 false, LegacyNfcDiagnostics.isRawNciApiAvailable(context),
                 !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))) == null) {
             throw new IllegalStateException("Experimental NFC requires an Android 15+ watch with raw NFC and polling control");
+        }
+        if (path == WatchNfcSession.Path.RAW_UID_ONLY) {
+            if ("UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context.getApplicationContext()))) {
+                throw new IllegalStateException("This firmware does not expose polling control for background recovery");
+            }
+            return runUidOnly(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG,
+                    (io, polling, report) -> WatchUidOnlyProfile.save(
+                            WatchUidOnlyProfile.snapshot(io, report, uid), true));
         }
         LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);
         evidence.append("\nBEFORE RAW WRITE\n").append(probe.detailedSummary).append('\n');
@@ -39,6 +48,15 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
     public void activate(WatchNfcSession.Path path, byte[] uid, String snapshot) throws Exception {
         if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+        }
+        if (path == WatchNfcSession.Path.RAW_UID_ONLY) {
+            runUidOnly(RawOperationReport.Operation.ACTIVATE, (io, polling, report) -> {
+                WatchUidOnlyProfile.activate(io, polling, report,
+                        WatchUidOnlyProfile.load(snapshot), uid, WatchUidOnlyProfile.controlsRf(snapshot),
+                        WatchHardwareBackend::settle);
+                return null;
+            });
+            return;
         }
         if (path == WatchNfcSession.Path.RAW) {
             try {
@@ -80,6 +98,15 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
 
     @Override
     public void restore(WatchNfcSession.Pending pending) throws Exception {
+        if (pending.path == WatchNfcSession.Path.RAW_UID_ONLY) {
+            runUidOnly(RawOperationReport.Operation.DEACTIVATE, (io, polling, report) -> {
+                WatchUidOnlyProfile.restore(io, polling, report,
+                        WatchUidOnlyProfile.load(pending.snapshot), WatchUidOnlyProfile.controlsRf(pending.snapshot),
+                        WatchHardwareBackend::settle);
+                return null;
+            });
+            return;
+        }
         if (pending.path == WatchNfcSession.Path.OEM) {
             try {
                 OemNfcController.restoreDefaults(context);
@@ -108,5 +135,42 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
         } finally {
             evidence.append("\nRAW RESTORE\n").append(LegacyNfcController.lastOperationDetailed());
         }
+    }
+
+    private <T> T runUidOnly(RawOperationReport.Operation operation, UidOnlyOperation<T> action)
+            throws Exception {
+        RawOperationReport report = new RawOperationReport(operation);
+        report.candidate = RawOperationReport.Candidate.UID_ONLY;
+        report.notes.add("Selected Profile: " + context.getString(R.string.profile_uid_only));
+        try {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+            if (adapter == null || !adapter.isEnabled()) throw new IllegalStateException("NFC is unavailable");
+            LegacyNfcController.PollingControl polling = operation == RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG
+                    ? null : LegacyNfcController.PollingControl.resolve(context, adapter, true);
+            report.pollingMethod = polling == null ? "UNAVAILABLE" : polling.method;
+            try (LegacyNfcController.RawNciSession session = LegacyNfcController.RawNciSession.open(adapter, true)) {
+                T result = action.run(session, polling, report);
+                report.stage = "COMPLETE";
+                return result;
+            }
+        } catch (Exception failure) {
+            report.result = "CONTROLLER_VERIFICATION_FAILED";
+            report.primaryFailure = failure.toString();
+            throw failure;
+        } finally {
+            if (operation == RawOperationReport.Operation.DEACTIVATE) {
+                report.notes.add("Restore Verification Result: " + report.result);
+                report.notes.add("External Reader Restore Verification: measure separately after stop");
+            }
+            LegacyNfcController.recordOperation(report);
+            evidence.append("\nUID ONLY NFC OPERATION\n").append(report.formatDetailed()).append('\n');
+        }
+    }
+
+    private static void settle() throws InterruptedException { Thread.sleep(500); }
+
+    private interface UidOnlyOperation<T> {
+        T run(LegacyNfcController.ConfigurationIo io, LegacyNfcController.PollingControl polling,
+                RawOperationReport report) throws Exception;
     }
 }

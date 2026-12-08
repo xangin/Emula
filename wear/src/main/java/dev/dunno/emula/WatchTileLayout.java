@@ -1,8 +1,6 @@
 package dev.dunno.emula;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
-import android.os.SystemClock;
 
 import androidx.wear.protolayout.ActionBuilders;
 import androidx.wear.protolayout.ColorBuilders.LinearGradient;
@@ -11,21 +9,13 @@ import androidx.wear.protolayout.DimensionBuilders.BoundingBoxRatio;
 import androidx.wear.protolayout.LayoutElementBuilders.*;
 import androidx.wear.protolayout.ModifiersBuilders.*;
 import androidx.wear.protolayout.ResourceBuilders.*;
-import androidx.wear.protolayout.TimelineBuilders.TimeInterval;
 import androidx.wear.protolayout.TimelineBuilders.Timeline;
-import androidx.wear.protolayout.TimelineBuilders.TimelineEntry;
-import androidx.wear.protolayout.TypeBuilders.BoolProp;
 import androidx.wear.protolayout.TypeBuilders.FloatProp;
-import androidx.wear.protolayout.expression.AnimationParameterBuilders.AnimationParameters;
-import androidx.wear.protolayout.expression.AnimationParameterBuilders.AnimationSpec;
-import androidx.wear.protolayout.expression.DynamicBuilders.DynamicBool;
-import androidx.wear.protolayout.expression.DynamicBuilders.DynamicFloat;
-import androidx.wear.protolayout.expression.DynamicBuilders.DynamicInstant;
-import androidx.wear.protolayout.expression.ProtoLayoutExperimental;
 import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo;
 import androidx.wear.tiles.TileBuilders.Tile;
 
-import java.time.Instant;
+
+import java.util.List;
 
 import static androidx.wear.protolayout.ColorBuilders.argb;
 import static androidx.wear.protolayout.DimensionBuilders.dp;
@@ -36,8 +26,8 @@ import static androidx.wear.protolayout.ModifiersBuilders.SEMANTICS_ROLE_BUTTON;
 import static dev.dunno.emula.WatchTileAction.Kind;
 
 final class WatchTileLayout {
-    static final String VERSION = "3";
-    private static final int SURFACE = 0xff30343c, WHITE = 0xfff4f6fa, MUTED = 0xffadb4bf;
+    static final String VERSION = "4";
+    private static final int SURFACE = 0xff30343c, WHITE = 0xfff4f6fa;
     private final Context context;
     private final float width;
     private final VersionInfo schema;
@@ -51,8 +41,7 @@ final class WatchTileLayout {
 
     static Resources resources() {
         return new Resources.Builder().setVersion(VERSION)
-                .addIdToImageMapping("timer", resource(R.drawable.ic_tile_timer))
-                .addIdToImageMapping("next", resource(R.drawable.ic_tile_next)).build();
+                .addIdToImageMapping("active", resource(R.drawable.ic_active_card)).build();
     }
 
     private static ImageResource resource(int drawable) {
@@ -64,33 +53,24 @@ final class WatchTileLayout {
         return tile(text(context.getString(start ? R.string.starting : R.string.stopping), 18, WHITE, 1));
     }
 
-    Tile cards(SavedCard selected, SavedCard activeCard, String next, WatchNfcSession.Pending pending,
-            long revision, int seconds, String error) {
-        if (selected == null && pending == null) {
+    Tile cards(List<SavedCard> cards, WatchNfcSession.Pending pending, long revision, String error) {
+        if (pending != null && (!pending.active || !android.os.Build.FINGERPRINT.equals(pending.firmware)
+                || cards.stream().noneMatch(card -> card.id.equals(pending.cardId)))) {
+            return tile(column().addContent(text(context.getString(R.string.recovery), 15, WHITE, 2))
+                    .addContent(gap(8)).addContent(openApp()).build());
+        }
+        if (cards.isEmpty()) {
             return tile(column().addContent(text(context.getString(R.string.tile_no_cards), 17, WHITE, 2))
                     .addContent(gap(6)).addContent(openApp()).build());
         }
-        if (pending == null) {
-            LayoutElement ready = cardView(selected, next, null, revision, seconds, error);
-            if (seconds == 0 || !supports(300) || !error.isEmpty()) return tile(ready);
-            // Keep both layers in place across Start so the renderer can reuse the outlined card.
-            LayoutElement preview = cardView(selected, next, selected.id, revision, seconds, "");
-            return cardLayers(preview, ready, new BoolProp.Builder(false).build(), new BoolProp.Builder(true).build());
+        Column.Builder rows = column();
+        for (int i = 0; i < cards.size(); i++) {
+            if (i > 0) rows.addContent(gap(8));
+            SavedCard card = cards.get(i);
+            rows.addContent(cardView(card, pending != null && pending.cardId.equals(card.id), revision));
         }
-        LayoutElement active = cardView(activeCard, next, pending.cardId, revision, seconds, error);
-        long remaining = pending.stopAtElapsed - SystemClock.elapsedRealtime();
-        if (!pending.active || pending.timerId.isEmpty() || remaining <= 0
-                || selected == null || !error.isEmpty()) return tile(active);
-
-        // A successful alarm clears the durable session and advances its revision once.
-        // Buttons from this forecast are usable only after that exact transition has happened.
-        LayoutElement ready = cardView(selected, next, null, revision + 1, seconds, "");
-        long deadline = System.currentTimeMillis() + remaining;
-        if (supports(300)) return timedTile(active, ready, deadline);
-        TimelineEntry timed = new TimelineEntry.Builder().setLayout(Layout.fromLayoutElement(center(active)))
-                .setValidity(new TimeInterval.Builder().setEndMillis(deadline).build()).build();
-        return new Tile.Builder().setResourcesVersion(VERSION).setTileTimeline(new Timeline.Builder()
-                .addTimelineEntry(timed).addTimelineEntry(TimelineEntry.fromLayoutElement(center(ready))).build()).build();
+        if (!error.isEmpty()) rows.addContent(gap(4)).addContent(text(error, 12, WHITE, 2));
+        return tile(rows.build());
     }
 
     // Round up the absolute fallback used by a renderer with a whole-second clock.
@@ -102,54 +82,24 @@ final class WatchTileLayout {
         return Math.max(0, Math.min(presentedUntil, stopAt + 1000L) - now);
     }
 
-    // The renderer can switch the visible buttons on its own clock, even if an update is queued.
-    @androidx.annotation.OptIn(markerClass = ProtoLayoutExperimental.class)
-    private static Tile timedTile(LayoutElement active, LayoutElement ready, long deadline) {
-        DynamicInstant now = DynamicInstant.platformTimeWithSecondsPrecision();
-        DynamicBool running = DynamicInstant.withSecondsPrecision(Instant.ofEpochMilli(displayStopMillis(deadline)))
-                .durationUntil(now).toIntSeconds().lt(0);
-        if (ValueAnimator.getDurationScale() == 1f) {
-            // Keep the active value from the first frame. A start delay also delays that value on Wear.
-            long remaining = Math.max(1, deadline - System.currentTimeMillis());
-            AnimationSpec step = new AnimationSpec.Builder().setAnimationParameters(new AnimationParameters.Builder()
-                    .setDurationMillis(remaining).build()).build();
-            DynamicBool beforeStep = DynamicFloat.animate(0f, 1f, step).lt(1f);
-            DynamicBool beforeLastSecond = DynamicInstant.withSecondsPrecision(Instant.ofEpochMilli(deadline))
-                    .durationUntil(now).toIntSeconds().lt(0);
-            running = running.and(beforeLastSecond.or(beforeStep));
-        }
-        return cardLayers(active, ready, new BoolProp.Builder(true).setDynamicValue(running).build(),
-                new BoolProp.Builder(false).setDynamicValue(running.negate()).build());
-    }
-
-    private static Tile cardLayers(LayoutElement active, LayoutElement ready, BoolProp showActive, BoolProp showReady) {
-        return tile(new Box.Builder().setWidth(expand()).setHeight(expand())
-                .addContent(layer(active, showActive)).addContent(layer(ready, showReady)).build());
-    }
-
-    @androidx.annotation.OptIn(markerClass = ProtoLayoutExperimental.class)
-    private static Box layer(LayoutElement body, BoolProp visible) {
-        return centeredBox().setModifiers(new Modifiers.Builder().setVisible(visible).build()).addContent(body).build();
-    }
-
-    private LayoutElement cardView(SavedCard card, String next, String activeId,
-            long revision, int seconds, String error) {
-        boolean active = activeId != null;
-        String name = card == null ? context.getString(R.string.recovery) : card.name;
-        String target = active ? activeId : card.id;
+    private Box cardView(SavedCard card, boolean active, long revision) {
+        String name = card.name;
         String verb = context.getString(active ? R.string.tile_stop : R.string.tile_start);
-        float hue = card == null ? CardPalette.defaultHue(0) : card.hueOrDefault(0);
+        float hue = card.hueOrDefault(0);
         int[] colors = CardPalette.gradientColors(hue, false);
         Background.Builder fill = background(colors[0], 28);
         if (supports(500)) fill.setBrush(new LinearGradient.Builder(argb(colors[0]), argb(colors[1]))
                 .setEndY(new BoundingBoxRatio.Builder(new FloatProp.Builder(1f).build()).build()).build());
         Modifiers face = action(verb + " " + name,
-                new WatchTileAction(active ? Kind.STOP : Kind.START, revision, target))
+                new WatchTileAction(active ? Kind.STOP : Kind.START, revision, card.id))
                 .setBackground(fill.build()).build();
-        Box.Builder cardFace = new Box.Builder().setWidth(dp(width)).setHeight(dp(64)).setModifiers(face)
+        Row.Builder label = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER);
+        if (active) label.addContent(icon("active", 29)).addContent(space(6));
+        label.addContent(new Box.Builder().setWidth(dp(width - (active ? 65 : 30)))
+                .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).addContent(text(name, 18, WHITE, 2)).build());
+        Box.Builder cardFace = new Box.Builder().setWidth(dp(width)).setHeight(dp(58)).setModifiers(face)
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
-                .addContent(new Box.Builder().setWidth(dp(width - 28)).setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
-                        .addContent(text(name, 18, WHITE, 2)).build());
+                .addContent(label.build());
         if (active) {
             // The renderer draws a gradient brush as a fill. Give the outline its own
             // foreground layer, as WatchCardSwipe does, so it survives that drawing path.
@@ -158,29 +108,7 @@ final class WatchTileLayout {
                     .build();
             cardFace.addContent(new Box.Builder().setWidth(expand()).setHeight(expand()).setModifiers(outline).build());
         }
-        Column.Builder column = column();
-        if (!error.isEmpty()) column.addContent(text(error, 13, WHITE, 2)).addContent(gap(4));
-        column.addContent(cardFace.build()).addContent(gap(5));
-        if (!error.isEmpty()) return column.addContent(openApp()).build();
-        String timer = seconds == 0 ? context.getString(R.string.tile_off) : context.getString(R.string.tile_seconds, seconds);
-        float buttonWidth = next == null ? width * .68f : (width - 6) / 2;
-        Row.Builder options = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER);
-        if (next != null) options.addContent(chip("next", context.getString(R.string.tile_next),
-                context.getString(R.string.tile_next_card), buttonWidth,
-                active ? null : new WatchTileAction(Kind.SELECT, revision, next))).addContent(space(6));
-        options.addContent(chip("timer", timer, context.getString(R.string.tile_change_timer, timer), buttonWidth,
-                active ? null : new WatchTileAction(Kind.TIMER, revision, target)));
-        return column.addContent(options.build()).build();
-    }
-
-    private Box chip(String icon, String label, String description, float size, WatchTileAction tap) {
-        Modifiers.Builder modifiers = tap == null ? new Modifiers.Builder() : action(description, tap);
-        modifiers.setBackground(background(tap == null ? 0xff202329 : SURFACE, 24).build());
-        Row row = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER).addContent(icon(icon, 16))
-                .addContent(space(4)).addContent(text(label, 13, tap == null ? MUTED : WHITE, 1)).build();
-        return new Box.Builder().setWidth(dp(size)).setHeight(dp(48)).setModifiers(modifiers.build())
-                .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
-                .addContent(row).build();
+        return cardFace.build();
     }
 
     private Box openApp() {

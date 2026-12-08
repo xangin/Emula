@@ -37,7 +37,8 @@ final class WatchSessionStore implements WatchNfcSession.Store {
                 preferences.getString("snapshot", ""),
                 preferences.getString("cardId", ""),
                 preferences.getBoolean("active", false),
-                preferences.getString("timerId", ""), preferences.getLong("stopAtElapsed", 0));
+                preferences.getString("timerId", ""), preferences.getLong("stopAtElapsed", 0),
+                preferences.getString("testUid", ""));
     }
 
     @Override
@@ -51,6 +52,7 @@ final class WatchSessionStore implements WatchNfcSession.Store {
                 .putString("snapshot", pending.snapshot).putString("cardId", pending.cardId)
                 .putBoolean("active", pending.active).putString("timerId", pending.timerId)
                 .putLong("stopAtElapsed", pending.stopAtElapsed)
+                .putString("testUid", pending.testUid)
                 .putLong(REVISION, revision() + 1).commit()) {
             if (!pending.active && !pending.timerId.isEmpty()) WatchStopAlarm.cancel(context, pending.timerId);
             throw new IllegalStateException("Could not save the NFC snapshot; operation stopped");

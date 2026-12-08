@@ -1,41 +1,138 @@
-# Emula for Wear OS
+# Emula TW 手錶安裝教學
 
-Emula stores NFC-A card UIDs on the watch and can emulate them on compatible watches running Android 15 (API 35) or later. The watch app runs on its own. A paired phone can send cards and receive diagnostics. [Compatibility](../docs/compatibility.md)
+第一次安裝請準備電腦、手錶和可讓兩台裝置互相連線的 Wi-Fi。整個過程可透過無線網路完成。以下以 Galaxy Watch7 為例。
 
-## Setup
+[回到首頁](../README.md) · [下載最新版](https://github.com/xangin/Emula/releases/latest)
 
-Install the Wear OS build on the watch and enable NFC. Open **Settings → Setup** in Emula. For wireless ADB, enable Developer options on the watch first. On a Pixel Watch, open **Settings → System → About → Versions** and tap **Build number** seven times. In Developer options, enable wireless debugging and pair your computer with the watch.
+## 1. 下載 APK 和 ADB
 
-With ADB connected to the watch, grant the release app its one-time permission.
+1. 在版本頁面展開 **Assets**，下載 `Emula-TW-wear.apk`。
+2. 從 Google 下載適用於 Windows、macOS 或 Linux 的 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。
+3. 解壓縮至「下載」資料夾，把 APK 移到 `platform-tools` 裡，與 `adb` 或 `adb.exe` 放在一起。
+4. 開啟終端機，依電腦系統執行下方其中一組指令。若資料夾放在其他位置，請調整第一行路徑。
 
-```sh
-adb shell pm grant dev.dunno.emula android.permission.WRITE_SECURE_SETTINGS
-```
-
-The debug build uses the separate package `dev.dunno.emula.watchtest`. Grant that package the permission when testing a debug build. Each installation keeps its own cards. Stop an active card before switching between installations.
-
-## Using cards
-
-- Tap **+** to add a card. Enter a 4-, 7- or 10-byte UID. Card scanning also requires the watch's NFC reader capability.
-- Tap the **circular arrows** to receive cards. On the paired phone, choose **Send all cards to watch** and select the watch. Keep both apps open and allow Nearby devices. Phone 1.0.40 can also send card colors. [Card transfer](../docs/watch-transfer.md)
-- Tap a card to activate it. An outline marks the active card. Tap it again to stop and restore NFC. Keep the screen awake when checking the UID with a reader.
-- Hold a card to edit it. To delete, swipe the card left until you feel a vibration, then release and confirm. A shorter swipe returns the card to its original position.
-- Open the **gear** for Setup and Diagnostics. If activation fails, prepare a report on the watch and send it to the paired phone for review. [Watch diagnostics](../docs/watch-diagnostics.md)
-
-## Wear OS tile
-
-Add **Emula → Emula cards** to the watch’s tile carousel. Tap **Next** to choose a saved card. Tap the colored card to start, then tap it again to stop. A light outline marks the active card. The tile and the watch app control the same active card. Watches that require foreground NFC control or first-time experimental consent will direct you to Emula.
-
-Successful taps give a short vibration when touch feedback is enabled on the watch. Once the timer stops an active card and restores NFC, the watch gives one light tick, even from the watch face. The tick uses the watch’s timer vibration settings and stays silent when touch feedback is off or Do Not Disturb is on.
-
-The timer is off by default. Tap the timer button to cycle through 3, 5, 10 and 30 seconds and back to off. This setting applies when you start a card from that tile. You can return to the watch face or stop early. Android schedules the stop independently of tile refreshes. If Wear OS suspends or kills Emula, it can delay the backup alarm. A failed restore can be retried from Emula.
-
-## Build
-
-Use JDK 17 and Android SDK Platform 36.
+**macOS 或 Linux**
 
 ```sh
-./gradlew :wear:assembleDebug :wear:testDebugUnitTest :wear:lintDebug
-adb install -r wear/build/outputs/apk/debug/wear-debug.apk
-adb shell pm grant dev.dunno.emula.watchtest android.permission.WRITE_SECURE_SETTINGS
+cd "$HOME/Downloads/platform-tools"
+export PATH="$PWD:$PATH"
+adb version
 ```
+
+**Windows PowerShell**
+
+```powershell
+cd "$HOME\Downloads\platform-tools"
+$env:Path = "$PWD;$env:Path"
+adb version
+```
+
+看到 ADB 版本號就可以繼續。接下來請在同一個終端機視窗操作。
+
+## 2. 在手錶開啟無線偵錯
+
+1. 開啟「設定 → 關於手錶 → 軟體資訊」。
+2. 連點「軟體版本」七次，直到手錶提示已啟用開發人員模式。其他品牌可找「版本號碼」。
+3. 返回「設定 → 開發人員選項」，開啟「ADB 偵錯」與「無線偵錯」。
+4. 確認手錶和電腦連上同一個 Wi-Fi。若手錶詢問是否允許此網路偵錯，請確認網路可信後允許。
+5. 點進「無線偵錯」，記下主畫面的 **IP 位址與連接埠**，稍後連線用。
+6. 點「使用配對碼配對裝置」，保持這個畫面開啟，查看 **配對用連接埠** 和 **六位數配對碼**。
+
+**配對和連線通常使用不同的連接埠。** 以下數字只是範例，請把每一行指令中的位址和連接埠換成手錶實際顯示的值。
+
+| 範例 | 從哪裡讀取 | 用途 |
+| --- | --- | --- |
+| `192.168.1.50:37123` | 配對碼畫面 | 第一次執行 `adb pair` |
+| `192.168.1.50:38901` | 無線偵錯主畫面 | 連線、安裝及授權 |
+
+## 3. 配對與連線
+
+第一次使用這台電腦時，執行下列指令。
+
+```sh
+adb pair 192.168.1.50:37123
+```
+
+看到 `Enter pairing code` 時，輸入手錶上的六位數配對碼，按 Enter。看到 `Successfully paired` 即配對成功。
+
+回到手錶的無線偵錯主畫面，重新確認**連線用連接埠**，再執行下列指令。已配對的電腦可以直接從這裡開始。
+
+```sh
+adb connect 192.168.1.50:38901
+adb devices -l
+```
+
+找到手錶那一列，確認狀態為 `device`。後續每個 `-s` 後面都要填這一列最左邊的裝置位址。
+
+## 4. 安裝並授予 NFC 設定權限
+
+如果手錶已有其他版本正在模擬，請先停止並確認已還原。接著逐行執行以下指令。
+
+```sh
+adb -s 192.168.1.50:38901 install -r Emula-TW-wear.apk
+adb -s 192.168.1.50:38901 shell pm grant io.github.xangin.emula.wear android.permission.WRITE_SECURE_SETTINGS
+```
+
+安裝成功會顯示 `Success`。授權成功通常沒有文字輸出。這項權限允許 App 修改受保護的系統設定，請先確認 APK 來源。
+
+在手錶開啟 NFC，再開啟 **Emula TW → 設定 → 初始設定**，確認顯示「已取得 ADB 權限」。完成後可執行下列指令中斷連線，並在手錶關閉無線偵錯與 ADB 偵錯。
+
+```sh
+adb disconnect 192.168.1.50:38901
+```
+
+## 5. 加入卡片
+
+你可以用原版 Android 手機 App 將卡片傳到手錶，也可以直接在手錶新增。以下手機選項沿用原版英文名稱，手錶步驟則對照 Emula TW 的繁體中文介面。
+
+### 方法一：從手機 Emula 傳送到手錶
+
+**先在手機準備卡片**
+
+1. 安裝或開啟 [Emula 手機版（Google Play）](https://play.google.com/store/apps/details?id=dev.dunno.emula)。確認手機和手錶已完成系統配對，且兩邊都已開啟藍牙。
+2. 如果手機已經有卡片，可以直接進行下方的傳送步驟。
+3. 若要新增卡片，點 **Add card**（＋），在 **Name** 輸入方便辨識的名稱。你可以手動輸入卡號，或開啟手機 NFC，點 **Read from card**，將已獲授權的卡片靠近手機 NFC 感應區。
+4. 確認資料後點 **Save**，回到卡片清單。
+
+**先讓手錶等待接收，再從手機傳送**
+
+1. **手錶** — 開啟 **Emula TW**，點卡片清單下方的圓形雙箭頭圖示（從手機接收卡片）。看到「等待手機傳送」後，停留在這個畫面。若同時安裝了原版手錶 App，只在 Emula TW 開啟接收。
+2. **手機** — 在 Emula 主畫面開啟選單，點 **Send all cards to watch**。這個選項會一次傳送手機上所有已儲存的卡片。
+3. **兩台裝置** — 若系統要求 **Nearby devices**（附近裝置）權限，請允許。整個傳送過程使用藍牙，無線偵錯可以保持關閉。
+4. **手機** — 在已配對裝置清單中點選你的手錶名稱。保持兩邊 App 開啟，等待傳送完成。
+5. **手錶** — 回到卡片清單，確認收到的卡片。之後可以直接在手錶上切換，或設定定時切換。
+
+**如何判讀手機上的傳送結果**
+
+| 英文提示 | 意思 |
+| --- | --- |
+| **Added on watch** | 這次新增到手錶的卡片數量。 |
+| **Already on watch or repeated** | 手錶已有或本次重複的卡片數量。若新增數量為零，可能是所有卡片都已存在。 |
+
+相同卡號會保留手錶原本的名稱。支援顏色傳送的版本也會更新卡片顏色。之後在其中一台裝置改名或刪除卡片，只會影響該裝置。手機新增卡片後，可再次執行 **Send all cards to watch**。
+
+若出現 **Transfer timed out**，請在手錶點「再試一次」重新開啟接收，再於手機點 **Choose device** 重新選擇手錶。每次接收的等待時間約為 90 秒。
+
+參考資料見[原作者的手機傳卡說明](https://github.com/ch3sh1re/Emula/blob/648dd2562cdf1cc2061294d0ca2409fed3b856f9/docs/watch-transfer.md)。
+
+### 方法二：直接在手錶新增
+
+開啟 **Emula TW**，點「＋」，輸入名稱和卡號後點「儲存」。長按卡片可以編輯，向左滑可以刪除。
+
+## 6. 在手錶切換卡片
+
+- **啟用與停止**。點一下卡片啟用，再點同一張停止。第一次啟用時請確認韌體授權。綠色圓勾表示目前啟用的卡片。若畫面提示需要還原，請先點「還原 NFC」。
+- **資訊磚**。在錶面滑到資訊磚，長按進入編輯並新增「Emula TW 卡片」。最多顯示兩張，優先顯示清單前兩張。若使用中的卡片排在更後面，它會出現在第二格。
+- **定時切換**。在「設定 → 定時切換」選卡，調整小時和分鐘，往上滑後選擇「下次執行一次」或「每天執行」。同一頁可取消排程。手錶需要使用調校版並完成首次授權。依畫面提示允許精準鬧鐘。手錶鎖定或排程延遲達 15 分鐘時會略過，可在排程頁查看上次結果。
+
+## 更新、移除與常見問題
+
+- **更新**。先停止模擬，下載新版同名 APK，再次連線並執行第 4 步的安裝指令。同套件且簽章相同時，`-r` 會保留資料。
+- **從商店版或測試版搬移**。各版本的卡片與排程分開儲存。請先停止舊版模擬，再從手機重新傳卡並設定排程。確認搬移完成後再決定是否移除舊版。
+- **移除前**。先取消排程、停止模擬、確認 NFC 已還原，並備份需要的卡片。解除安裝會清除該版本的本機資料。
+- **找不到 adb**。確認已解壓縮，並在目前視窗重新執行第 1 步。
+- **連線遭拒或顯示 offline**。喚醒手錶，重新確認同一個 Wi-Fi 及最新連接埠。重新開啟無線偵錯後，連接埠可能改變。
+- **顯示多台裝置**。執行 `adb devices -l`，確認每一行安裝和授權指令都帶有手錶的 `-s` 位址。
+- **安裝成功卻無法啟用**。確認開啟的是 Emula TW、手錶 NFC 已開啟、ADB 權限已授予。部分韌體缺少必要的 NFC 介面。
+
+更多資訊請參閱 [Google 的 Wear OS 無線偵錯說明](https://developer.android.com/training/wearables/get-started/debugging)及 [ADB 指令文件](https://developer.android.com/tools/adb)。

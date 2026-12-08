@@ -108,7 +108,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                 check(send.getGlobalVisibleRect(visible) && visible.height() == send.getHeight(),
                         "Report action fits above the fold on the small screen");
                 String report = (String) value("reportText");
-                check(report.contains("OPERATION FAILURE") && report.contains("NFC adapter unavailable"),
+                check(report.contains("OPERATION FAILURE") && report.contains(getTargetContext().getString(R.string.no_adapter)),
                         "Cached report retains the actual failure");
                 findButton(root, getTargetContext().getString(R.string.diagnostics)).performClick();
                 check(report.equals(value("reportText")), "Opening diagnostics preserves failure evidence");
@@ -119,11 +119,11 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             awaitIdle();
             runOnMainSync(() -> {
                 String report = (String) value("reportText");
-                check(report.contains("OPERATION FAILURE") && report.contains("NFC adapter unavailable"),
+                check(report.contains("OPERATION FAILURE") && report.contains(getTargetContext().getString(R.string.no_adapter)),
                         "Preparing a report retains the activation failure");
                 check(report.contains("READ-ONLY PROBE UNAVAILABLE") && (Boolean) value("reportPrepared"),
                         "Unavailable NFC produces a shareable report with the diagnostic reason");
-                check(((String) value("lastResult")).contains("NFC adapter unavailable"),
+                check(((String) value("lastResult")).contains(getTargetContext().getString(R.string.no_adapter)),
                         "Diagnostic preparation does not overwrite the operation result");
                 check(value("errorDialog") == null, "A skipped diagnostic does not open another error dialog");
                 check(!getTargetContext().getSharedPreferences("watch_restore", Context.MODE_PRIVATE)
@@ -451,7 +451,8 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                 report.androidReadbackStatus = observation;
                 invoke("render", new Class<?>[]{boolean.class}, true);
                 check(button.isSelected() && face.getForeground() != null && button.getBackground() == fill
-                        && label.contentEquals(button.getText()), "Only the outline marks the selected card");
+                        && button.getCompoundDrawablesRelative()[0] != null
+                        && label.contentEquals(button.getText()), "Active card shows a check and outline");
                 check(list.getChildCount() == originalRows && face.getChildCount() == originalChildren
                         && getTargetContext().getString(R.string.card_active_accessibility, card.name,
                         Hex.bytes(card.uid)).contentEquals(button.getContentDescription()),
@@ -462,7 +463,8 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             store.clear();
             invoke("render", new Class<?>[]{boolean.class}, true);
         }
-        check(face.getForeground() == null && !button.isSelected(), "Stop clears the outline");
+        check(face.getForeground() == null && !button.isSelected()
+                && button.getCompoundDrawablesRelative()[0] == null, "Stop clears the check and outline");
     }
 
     private void checkThresholdHaptic(int widthDp, int thresholdDp) {

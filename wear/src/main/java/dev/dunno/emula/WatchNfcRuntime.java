@@ -21,13 +21,26 @@ final class WatchNfcRuntime {
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
                 OemNfcController.inspectCapabilities(context).androidOemExtension,
                 LegacyNfcDiagnostics.isRawNciApiAvailable(context),
-                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context)));
+                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context)),
+                uidOnlySelected(context));
     }
 
     static boolean hasRawConsent(Context context) {
         return WatchActivationPolicy.hasConsent(Build.FINGERPRINT, context
                 .getSharedPreferences("watch_experiments", Context.MODE_PRIVATE)
                 .getString("rawFirmware", ""));
+    }
+
+    static boolean uidOnlySelected(Context context) {
+        return context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE)
+                .getBoolean("uidOnlyProfile", true);
+    }
+
+    static void setUidOnlySelected(Context context, boolean selected) {
+        if (!context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE).edit()
+                .putBoolean("uidOnlyProfile", selected).commit()) {
+            throw new IllegalStateException("Could not save the selected NFC profile");
+        }
     }
 
     static void requireNfc(Context context, NfcAdapter adapter) {
@@ -47,10 +60,15 @@ final class WatchNfcRuntime {
         return context.getSharedPreferences("watch_tile", Context.MODE_PRIVATE);
     }
 
+    static String userError(Throwable failure) {
+        String detail = failure.getMessage();
+        return detail != null && detail.matches(".*[一-龥].*") ? detail : "操作失敗，請查看診斷紀錄";
+    }
+
     static void recordTileResult(Context context, String operation, StringBuilder evidence, Exception failure) {
         String detail = failure == null ? "" : android.util.Log.getStackTraceString(failure);
         tilePreferences(context).edit().putString("lastOperation",
                 operation + "\n" + evidence + detail)
-                .putString("error", failure == null ? "" : failure.getMessage()).apply();
+                .putString("error", failure == null ? "" : userError(failure)).apply();
     }
 }

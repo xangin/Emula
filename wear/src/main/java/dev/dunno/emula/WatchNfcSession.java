@@ -2,7 +2,11 @@ package dev.dunno.emula;
 
 /** Durable transaction boundary; no Android dependency, so failure ordering is unit tested. */
 final class WatchNfcSession {
-    enum Path { OEM, RAW }
+    enum Path {
+        OEM, RAW, RAW_UID_ONLY;
+
+        boolean usesRaw() { return this != OEM; }
+    }
 
     static final class Pending {
         final Path path;
@@ -12,6 +16,7 @@ final class WatchNfcSession {
         final boolean active;
         final String timerId;
         final long stopAtElapsed;
+        final String testUid;
 
         Pending(Path path, String firmware, String snapshot, String cardId, boolean active) {
             this(path, firmware, snapshot, cardId, active, "", 0);
@@ -19,6 +24,11 @@ final class WatchNfcSession {
 
         Pending(Path path, String firmware, String snapshot, String cardId, boolean active,
                 String timerId, long stopAtElapsed) {
+            this(path, firmware, snapshot, cardId, active, timerId, stopAtElapsed, "");
+        }
+
+        Pending(Path path, String firmware, String snapshot, String cardId, boolean active,
+                String timerId, long stopAtElapsed, String testUid) {
             this.path = path;
             this.firmware = firmware;
             this.snapshot = snapshot;
@@ -26,6 +36,7 @@ final class WatchNfcSession {
             this.active = active;
             this.timerId = timerId;
             this.stopAtElapsed = stopAtElapsed;
+            this.testUid = testUid;
         }
 
         boolean isDue(String alarmId, long nowElapsed) {
@@ -40,7 +51,7 @@ final class WatchNfcSession {
     }
 
     interface Backend {
-        String snapshot() throws Exception;
+        String snapshot(Path path, byte[] uid) throws Exception;
         void activate(Path path, byte[] uid, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
@@ -65,18 +76,19 @@ final class WatchNfcSession {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (store.load() != null) throw new IllegalStateException("Restore NFC first");
-        if (path == Path.RAW && !rawConsent) {
+        if (path.usesRaw() && !rawConsent) {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
-        String snapshot = path == Path.RAW ? backend.snapshot() : "";
-        if (path == Path.RAW && (snapshot == null || snapshot.isEmpty())) {
+        String snapshot = path.usesRaw() ? backend.snapshot(path, uid) : "";
+        if (path.usesRaw() && (snapshot == null || snapshot.isEmpty())) {
             throw new IllegalStateException("Could not save the original NFC configuration");
         }
-        Pending pending = new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed);
+        String testUid = path == Path.RAW_UID_ONLY ? RawNciCodec.hex(uid) : "";
+        Pending pending = new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed, testUid);
         store.save(pending); // Must reach durable storage before the first configuration write.
         try {
             backend.activate(path, uid.clone(), snapshot);
-            store.save(new Pending(path, firmware, snapshot, cardId, true, timerId, stopAtElapsed));
+            store.save(new Pending(path, firmware, snapshot, cardId, true, timerId, stopAtElapsed, testUid));
         } catch (Throwable failure) {
             boolean interrupted = Thread.interrupted();
             try {

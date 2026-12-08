@@ -23,7 +23,9 @@
 | --- | --- |
 | `wear/…/WatchActivity`, `WatchCardSwipe` | Card list, gestures, editor, setup and diagnostics. |
 | `WatchActivationPolicy`, `WatchHardwareBackend` | Watch capabilities, activation, readback and recovery. |
-| `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Wear tile, saved-card selection and replay-safe actions. |
+| `WatchUidOnlyProfile` | Verifies the selected UID and bit 0 of NFCC_CONFIG_CONTROL against a saved snapshot. Older snapshots retain UID-only recovery. Manual activation has no deadline. |
+| `WatchSwitchAlarm`, `WatchSwitchTime` | One-time and daily local-time card selection, alarm rescheduling and serialized recovery before switching. |
+| `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Two-card Wear tile, active check mark and replay-safe direct switching. Restore the active card before starting another. |
 | `WatchNfcRuntime`, `WatchNfcSession`, `WatchSessionStore`, `WatchStopAlarm` | Shared watch NFC queue, durable session and optional timed restoration. |
 | `app/…/WatchCardSender`, `WatchCardPacket`, `LocalWatchLink` | Paired Bluetooth card transfer, acknowledgements and optional color exchange. |
 | `WatchReportPacket`, `WatchReportLink`, `WatchReportReceiver` | A separate paired transfer for a user-selected diagnostic report. |

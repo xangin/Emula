@@ -1,8 +1,10 @@
 package dev.dunno.emula;
 
+import java.util.List;
+
 /** The target of each displayed button is explicit, even if Wear delivers an old tap. */
 final class WatchTileAction {
-    enum Kind { START, STOP, SELECT, TIMER }
+    enum Kind { START, STOP }
     final Kind kind;
     final long revision;
     final String target;
@@ -28,20 +30,21 @@ final class WatchTileAction {
         }
     }
 
-    boolean applies(long currentRevision, String selected, WatchNfcSession.Pending pending) {
+    boolean applies(long currentRevision, String visibleTarget, WatchNfcSession.Pending pending) {
         if (currentRevision != revision) return false;
         if (kind == Kind.STOP) return pending != null && pending.cardId.equals(target);
-        if (pending != null) return false;
-        return kind == Kind.SELECT || target.equals(selected);
+        return target.equals(visibleTarget) && (pending == null
+                || (pending.active && !pending.cardId.equals(target)));
     }
 
-    static int nextDuration(int seconds) {
-        return switch (seconds) {
-            case 0 -> 3;
-            case 3 -> 5;
-            case 5 -> 10;
-            case 10 -> 30;
-            default -> 0;
-        };
+    // Keep both positions stable when switching. Always include an active card farther down the list.
+    static List<SavedCard> visible(List<SavedCard> cards, WatchNfcSession.Pending pending) {
+        if (cards.size() <= 2) return cards;
+        if (pending != null && !cards.get(0).id.equals(pending.cardId)) {
+            for (SavedCard card : cards) {
+                if (card.id.equals(pending.cardId)) return List.of(cards.get(0), card);
+            }
+        }
+        return cards.subList(0, 2);
     }
 }

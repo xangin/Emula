@@ -29,13 +29,16 @@ public class WatchNfcSessionTest {
             pending = value;
         }
         @Override public void clear() { events.add("clear"); pending = null; }
-        @Override public String snapshot() { events.add("snapshot"); return snapshot; }
+        @Override public String snapshot(WatchNfcSession.Path path, byte[] uid) {
+            events.add("snapshot");
+            return snapshot;
+        }
         @Override public void activate(WatchNfcSession.Path path, byte[] uid, String original)
                 throws Exception {
             events.add("activate:" + path);
             assertNotNull(pending);
             assertFalse(pending.active);
-            if (path == WatchNfcSession.Path.RAW) assertEquals(snapshot, original);
+            if (path.usesRaw()) assertEquals(snapshot, original);
             if (failActivate) throw new Exception("controller failure");
         }
         @Override public void restore(WatchNfcSession.Pending original) throws Exception {
@@ -85,11 +88,39 @@ public class WatchNfcSessionTest {
         assertNull(f.pending);
     }
 
+    @Test public void manualUidSessionHasNoDeadlineAndCanRestore() throws Exception {
+        Fixture f = new Fixture();
+        f.session("fw1").activate("card", UID, WatchNfcSession.Path.RAW_UID_ONLY, true);
+        assertTrue(f.pending.active);
+        assertTrue(f.pending.timerId.isEmpty());
+        assertTrue(!f.pending.isDue("", Long.MAX_VALUE));
+        f.session("fw1").restore();
+        assertNull(f.pending);
+    }
+
     @Test public void rawRequiresConsentBeforeAnyProbeOrWrite() {
         Fixture f = new Fixture();
         assertThrows(IllegalStateException.class,
                 () -> f.session("fw1").activate("c", UID, WatchNfcSession.Path.RAW, false));
         assertTrue(f.events.isEmpty());
+        assertThrows(IllegalStateException.class,
+                () -> f.session("fw1").activate("test", UID, WatchNfcSession.Path.RAW_UID_ONLY, false));
+        assertTrue(f.events.isEmpty());
+    }
+
+    @Test public void uidOnlyFailureRetainsItsOwnRecoveryPathAcrossRestart() throws Exception {
+        Fixture f = new Fixture();
+        f.failActivate = true;
+        f.failRestore = true;
+        assertThrows(Exception.class, () -> f.session("fw1").activate(
+                "test", new byte[] {8, 2, 3, 4}, WatchNfcSession.Path.RAW_UID_ONLY, true, "trial", 5000));
+        assertEquals(List.of("snapshot", "save:false", "activate:RAW_UID_ONLY", "restore:RAW_UID_ONLY"),
+                f.events);
+        assertEquals("08 02 03 04", f.pending.testUid);
+        assertEquals(f.snapshot, f.pending.snapshot);
+        f.failRestore = false;
+        f.session("fw1").restore();
+        assertNull(f.pending);
     }
 
     @Test public void missingSnapshotAndFailedPersistenceNeverReachActivation() {

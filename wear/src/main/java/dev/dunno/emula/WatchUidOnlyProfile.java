@@ -83,6 +83,18 @@ final class WatchUidOnlyProfile {
         report.result = "UID_ONLY_CONTROLLER_VERIFIED";
     }
 
+    // Read-only verification for a previously completed scheduled session.
+    // No polling pause, SET, new snapshot, or activation is performed.
+    static void verifyActive(LegacyNfcController.ConfigurationIo io, RawOperationReport report,
+            Map<Integer, byte[]> original, byte[] uid, boolean controlTrial) throws Exception {
+        requireCompatibleSize(original, uid);
+        byte savedControl = original.get(CONTROL)[0];
+        byte expectedControl = controlTrial ? (byte) (savedControl & ~1) : savedControl;
+        verify(io, report, original, uid, expectedControl,
+                "STARTUP_READBACK", "Configuration On Reopen");
+        report.result = "UID_ONLY_CONTROLLER_VERIFIED";
+    }
+
     static void restore(LegacyNfcController.ConfigurationIo io,
             LegacyNfcController.PollingControl polling, RawOperationReport report,
             Map<Integer, byte[]> original, boolean controlTrial,

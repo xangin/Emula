@@ -96,6 +96,14 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
         }
     }
 
+    void verifyScheduledActive(WatchNfcSession.Pending pending, byte[] uid) throws Exception {
+        runUidOnly(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, (io, polling, report) -> {
+            WatchUidOnlyProfile.verifyActive(io, report, WatchUidOnlyProfile.load(pending.snapshot),
+                    uid, WatchUidOnlyProfile.controlsRf(pending.snapshot));
+            return null;
+        });
+    }
+
     @Override
     public void restore(WatchNfcSession.Pending pending) throws Exception {
         if (pending.path == WatchNfcSession.Path.RAW_UID_ONLY) {

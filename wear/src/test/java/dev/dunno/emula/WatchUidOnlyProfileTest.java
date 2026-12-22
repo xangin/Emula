@@ -126,6 +126,39 @@ public class WatchUidOnlyProfileTest {
         assertEquals(1, overwritten.writes.size());
     }
 
+    @Test public void reopenVerifiesWithoutWritesOrPollingChangesAndCanStillRestore() throws Exception {
+        Fixture f = new Fixture();
+        f.controlTrial = true;
+        Map<Integer, byte[]> original = f.snapshot();
+        f.activate(original);
+        int writes = f.writes.size();
+        int polling = f.pollingCalls.size();
+        f.makeReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
+        WatchUidOnlyProfile.verifyActive(f, f.report, original, TEST_UID, true);
+        assertEquals(writes, f.writes.size());
+        assertEquals(polling, f.pollingCalls.size());
+        f.restore(original);
+        for (int id : original.keySet()) assertArrayEquals(original.get(id), f.live.get(id));
+    }
+
+    @Test public void reopenRejectsMismatchingOrIncompleteReadbackWithoutWriting() throws Exception {
+        for (int id : new int[]{NFCID1, 0x85, 0x30, 0x59}) {
+            Fixture f = new Fixture();
+            f.controlTrial = true;
+            Map<Integer, byte[]> original = f.snapshot();
+            f.activate(original);
+            if (id == 0x59) f.live.remove(id);
+            else f.live.put(id, new byte[]{7});
+            int writes = f.writes.size();
+            int polling = f.pollingCalls.size();
+            f.makeReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
+            assertThrows(IllegalStateException.class,
+                    () -> WatchUidOnlyProfile.verifyActive(f, f.report, original, TEST_UID, true));
+            assertEquals(writes, f.writes.size());
+            assertEquals(polling, f.pollingCalls.size());
+        }
+    }
+
     @Test public void controlTrialRestoresEvenWhenUidAlreadyMatched() throws Exception {
         Fixture f = new Fixture();
         f.controlTrial = true;

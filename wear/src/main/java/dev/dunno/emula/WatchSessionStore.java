@@ -8,8 +8,14 @@ final class WatchSessionStore implements WatchNfcSession.Store {
     final SharedPreferences preferences;
     private final Context context;
     private static volatile boolean activeInThisProcess;
+    private final boolean scheduledActivation;
 
     WatchSessionStore(Context context) {
+        this(context, false);
+    }
+
+    WatchSessionStore(Context context, boolean scheduledActivation) {
+        this.scheduledActivation = scheduledActivation;
         this.context = context.getApplicationContext();
         preferences = context.getSharedPreferences("watch_restore", Context.MODE_PRIVATE);
     }
@@ -26,6 +32,25 @@ final class WatchSessionStore implements WatchNfcSession.Store {
 
     boolean needsStartupRestore() {
         return load() != null && !activeInThisProcess;
+    }
+
+    int bootCount() {
+        try {
+            return android.provider.Settings.Global.getInt(context.getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT, -1);
+        } catch (RuntimeException unavailable) {
+            return -1;
+        }
+    }
+
+    int scheduledBoot() {
+        return preferences.getInt("scheduledBoot", -1);
+    }
+
+    // Only called on the serialized queue after verified readback. Keep the
+    // original durable snapshot intact for an explicit stop or future recovery.
+    void confirmActiveInProcess() {
+        activeInThisProcess = true;
     }
 
     @Override
@@ -53,6 +78,7 @@ final class WatchSessionStore implements WatchNfcSession.Store {
                 .putBoolean("active", pending.active).putString("timerId", pending.timerId)
                 .putLong("stopAtElapsed", pending.stopAtElapsed)
                 .putString("testUid", pending.testUid)
+                .putInt("scheduledBoot", scheduledActivation && pending.active ? bootCount() : -1)
                 .putLong(REVISION, revision() + 1).commit()) {
             if (!pending.active && !pending.timerId.isEmpty()) WatchStopAlarm.cancel(context, pending.timerId);
             throw new IllegalStateException("Could not save the NFC snapshot; operation stopped");

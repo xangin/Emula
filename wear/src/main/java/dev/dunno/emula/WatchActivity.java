@@ -191,6 +191,7 @@ public final class WatchActivity extends Activity {
                 if (store.needsStartupRestore()) runTask(() -> {
                     if (!store.needsStartupRestore()) return null;
                     requireNfc();
+                    if (verifyScheduledSessionOnReopen()) return null;
                     session.restore();
                     return getString(R.string.restored);
                 }, null, Operation.RESTORE);
@@ -199,7 +200,7 @@ public final class WatchActivity extends Activity {
                 showFailure(failure, true, Operation.RESTORE, null);
                 render();
             }
-        } else if (!busy && screen != Screen.EDITOR) {
+        } else if (!busy && screen != Screen.EDITOR && screen != Screen.CLOCK) {
             render();
         }
         // Wear OS may resume this Activity before its fullscreen IME commits text.
@@ -208,6 +209,34 @@ public final class WatchActivity extends Activity {
         if (!hasPermission()) handler.postDelayed(permissionRefresh, 1000);
         if (!busy && !hasPermission() && screen == Screen.CARDS && uiError == null
                 && (!permissionPromptShown || reopenSetupPrompt)) showSetupPrompt();
+    }
+
+    // Keep the scheduled session only when the same-boot, durable record
+    // matches the current card and a read-only controller check succeeds.
+    // Any uncertainty uses the existing restore path, never a new activation.
+    private boolean verifyScheduledSessionOnReopen() throws InterruptedException {
+        WatchNfcSession.Pending current = store.load();
+        if (current == null) return false;
+        SavedCard card = findCard(current.cardId);
+        if (card == null) return false;
+        try {
+            if (!WatchStartupPolicy.mayVerify(current, store.scheduledBoot(), store.bootCount(),
+                    Build.FINGERPRINT, !getSystemService(android.app.KeyguardManager.class).isDeviceLocked(),
+                    hasRawConsent(), WatchNfcRuntime.path(this) == WatchNfcSession.Path.RAW_UID_ONLY,
+                    WatchSwitchAlarm.time(this, current.cardId) != null
+                            && WatchSwitchAlarm.repeatDays(this, current.cardId) != 0,
+                    RawNciCodec.hex(card.uid))) return false;
+            new WatchHardwareBackend(this, evidence).verifyScheduledActive(current, card.uid);
+            store.confirmActiveInProcess();
+            evidence.append("\nScheduled session verified on reopening; original snapshot retained.\n");
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        } catch (Exception failure) {
+            evidence.append("\nScheduled session verification failed: ").append(failure).append('\n');
+            return false;
+        }
     }
 
     @Override protected void onPause() {
@@ -675,7 +704,7 @@ public final class WatchActivity extends Activity {
             });
         }
         if (CardStore.getCards(this).isEmpty()) addText(getString(R.string.empty), 14, Color.WHITE);
-        addText("依手錶當地時間切換。每張卡可設一個時間。手錶鎖定或延遲達 15 分鐘時會略過。", 13, Color.LTGRAY);
+        addText("依手錶當地時間切換。每張卡可設一個時間。可選擇每週指定星期或每天執行；單次結束後保留設定時間，不會再次執行。手錶鎖定或延遲達 15 分鐘時會略過。", 13, Color.LTGRAY);
         button("返回", this::navigateBack);
     }
 
@@ -700,26 +729,79 @@ public final class WatchActivity extends Activity {
         }
         addText(card.name, 16, ACCENT);
         addText("小時　　分鐘", 13, Color.WHITE);
-        java.time.LocalDateTime saved = WatchSwitchAlarm.time(this, card.id);
+        java.time.LocalDateTime saved = WatchSwitchAlarm.configuredTime(this, card.id);
+        addText("目前：" + WatchSwitchAlarm.label(this, card.id), 13, Color.LTGRAY);
         java.time.LocalTime initial = saved == null ? java.time.LocalTime.now().plusMinutes(5) : saved.toLocalTime();
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER);
         content.addView(row, new LinearLayout.LayoutParams(-1, -2));
         android.widget.NumberPicker hour = clockWheel(row, 23, initial.getHour(), "小時");
         android.widget.NumberPicker minute = clockWheel(row, 59, initial.getMinute(), "分鐘");
-        button("下次執行一次", () -> saveTime(card.id, hour.getValue(), minute.getValue(), false));
-        button("每天執行", () -> saveTime(card.id, hour.getValue(), minute.getValue(), true));
-        if (saved != null) button("取消這張卡的排程", () -> runTask(() -> {
+        addText("重複執行（可多選）", 13, Color.WHITE);
+        int days = WatchSwitchAlarm.repeatDays(this, card.id);
+        android.widget.ToggleButton[] dayButtons = new android.widget.ToggleButton[7];
+        String[] labels = {"一", "二", "三", "四", "五", "六", "日"};
+        for (int start = 0; start < 7; start += 3) {
+            LinearLayout daysRow = new LinearLayout(this);
+            daysRow.setGravity(Gravity.CENTER);
+            content.addView(daysRow, new LinearLayout.LayoutParams(-1, -2));
+            for (int i = start; i < Math.min(start + 3, 7); i++) {
+                android.widget.ToggleButton day = new android.widget.ToggleButton(this);
+                day.setTextOn(labels[i]);
+                day.setTextOff(labels[i]);
+                day.setContentDescription("星期" + labels[i]);
+                day.setChecked(((days == 0 ? WatchSwitchTime.ALL_DAYS : days) & (1 << i)) != 0);
+                day.setText(labels[i]);
+                day.setEnabled(!busy);
+                day.setTextColor(Color.WHITE);
+                day.setTextSize(14);
+                day.setPadding(0, 0, 0, 0);
+                day.setMinWidth(0);
+                day.setMinimumWidth(0);
+                day.setBackground(weekdayBackground(day.isChecked()));
+                day.setOnCheckedChangeListener((button, checked) ->
+                        button.setBackground(weekdayBackground(checked)));
+                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(46), dp(46));
+                size.setMargins(dp(2), dp(2), dp(2), dp(2));
+                daysRow.addView(day, size);
+                dayButtons[i] = day;
+            }
+        }
+        button("週一至週五", () -> selectDays(dayButtons, WatchSwitchTime.WEEKDAYS));
+        button("週六、日", () -> selectDays(dayButtons, WatchSwitchTime.WEEKEND));
+        button("全選（每天）", () -> selectDays(dayButtons, WatchSwitchTime.ALL_DAYS));
+        button("儲存重複排程", () -> {
+            int selected = 0;
+            for (int i = 0; i < dayButtons.length; i++) if (dayButtons[i].isChecked()) selected |= 1 << i;
+            if (selected == 0) {
+                android.widget.Toast.makeText(this, "請至少選擇一個星期", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            saveTime(card.id, hour.getValue(), minute.getValue(), selected);
+        });
+        button("下次執行一次", () -> saveTime(card.id, hour.getValue(), minute.getValue(), 0));
+        if (saved != null) button(WatchSwitchAlarm.time(this, card.id) == null ? "清除單次排程紀錄" : "取消這張卡的排程", () -> runTask(() -> {
             WatchSwitchAlarm.remove(this, card.id);
             return "已取消排程";
         }, () -> screen = Screen.SCHEDULE));
         button("返回", this::navigateBack);
     }
 
-    private void saveTime(String id, int hour, int minute, boolean daily) {
+    private RippleDrawable weekdayBackground(boolean checked) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(checked ? 0xFF177C45 : 0xFF303846);
+        return ripple(shape);
+    }
+
+    private static void selectDays(android.widget.ToggleButton[] buttons, int days) {
+        for (int i = 0; i < buttons.length; i++) buttons[i].setChecked((days & (1 << i)) != 0);
+    }
+
+    private void saveTime(String id, int hour, int minute, int days) {
         runTask(() -> {
             requireCard(id);
-            WatchSwitchAlarm.save(this, id, java.time.LocalTime.of(hour, minute), daily);
+            WatchSwitchAlarm.save(this, id, java.time.LocalTime.of(hour, minute), days);
             return "已儲存排程";
         }, () -> screen = Screen.SCHEDULE);
     }

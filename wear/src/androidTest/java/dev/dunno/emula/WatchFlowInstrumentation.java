@@ -32,6 +32,88 @@ public final class WatchFlowInstrumentation extends Instrumentation {
     private int checks;
     private int feedbackChecks;
 
+    private void checkSchedulePersistence() {
+        Context c = getTargetContext();
+        android.content.SharedPreferences prefs = WatchSwitchAlarm.prefs(c);
+        check(prefs.getAll().isEmpty(), "Use a clean emulator without saved schedules");
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.parse(
+                "2026-12-21T18:30:00+08:00[Asia/Taipei]");
+        java.time.LocalDateTime once = now.toLocalDate().atTime(8, 0);
+        java.time.LocalDateTime daily = now.toLocalDate().atTime(18, 0);
+        try {
+            check(prefs.edit().putString("card.once-test", once.toString())
+                    .putBoolean("daily.once-test", false)
+                    .putString("card.daily-test", daily.toString())
+                    .putBoolean("daily.daily-test", true).commit(), "Save test schedules");
+            android.content.SharedPreferences.Editor update = prefs.edit();
+            WatchSwitchAlarm.consumeDue(prefs, update, "once-test", once, now);
+            WatchSwitchAlarm.consumeDue(prefs, update, "daily-test", daily, now);
+            check(update.commit(), "Consume due schedules");
+            check(WatchSwitchAlarm.time(c, "once-test") == null, "One-shot no longer armed");
+            check(once.equals(WatchSwitchAlarm.configuredTime(c, "once-test")),
+                    "Completed one-shot retains configured time");
+            check(WatchSwitchAlarm.label(c, "once-test").startsWith("單次已結束"),
+                    "Completed one-shot is distinguishable from unsaved");
+            for (int day = 1; day <= 30; day++) {
+                java.time.LocalDateTime next = WatchSwitchAlarm.time(c, "daily-test");
+                check(daily.plusDays(day).equals(next), "Daily schedule retains time across repeated days");
+                check(WatchSwitchAlarm.label(c, "daily-test").equals("每天 18:00"),
+                        "Daily setting remains visible");
+                update = prefs.edit();
+                WatchSwitchAlarm.consumeDue(prefs, update, "daily-test", next, now.plusDays(day));
+                check(update.commit(), "Advance recurring schedule");
+            }
+            WatchSwitchAlarm.remove(c, "daily-test");
+            check(WatchSwitchAlarm.configuredTime(c, "daily-test") == null,
+                    "Explicit removal clears daily schedule");
+            WatchSwitchAlarm.remove(c, "once-test");
+            check(WatchSwitchAlarm.configuredTime(c, "once-test") == null,
+                    "Explicit removal clears one-shot history");
+            checks++;
+        } finally {
+            // Only the two synthetic records, never real card data.
+            WatchSwitchAlarm.remove(c, "daily-test");
+            WatchSwitchAlarm.remove(c, "once-test");
+        }
+    }
+
+    private void checkWeeklyScheduleEditor(String id) throws Exception {
+        Context c = getTargetContext();
+        runOnMainSync(() -> {
+            click(c.getString(R.string.settings));
+            click("定時切換");
+            click("Office\n未設定");
+            click("週一至週五");
+            View root = activity.getWindow().getDecorView();
+            check(!((android.widget.ToggleButton) findButton(root, "六")).isChecked(),
+                    "Weekday preset excludes Saturday");
+            check(!((android.widget.ToggleButton) findButton(root, "日")).isChecked(),
+                    "Weekday preset excludes Sunday");
+            click("六");
+            click("儲存重複排程");
+        });
+        awaitIdle();
+        check(WatchSwitchAlarm.repeatDays(c, id) == (WatchSwitchTime.WEEKDAYS | 32),
+                "Custom selected days saved");
+        runOnMainSync(() -> {
+            click("Office\n" + WatchSwitchAlarm.label(c, id));
+            View root = activity.getWindow().getDecorView();
+            check(((android.widget.ToggleButton) findButton(root, "六")).isChecked(),
+                    "Reopening editor retains checked Saturday");
+            check(!((android.widget.ToggleButton) findButton(root, "日")).isChecked(),
+                    "Reopening editor retains unchecked Sunday");
+            click("取消這張卡的排程");
+        });
+        awaitIdle();
+        check(WatchSwitchAlarm.repeatDays(c, id) == 0 && WatchSwitchAlarm.time(c, id) == null,
+                "Cancel removes the recurring selection");
+        runOnMainSync(() -> {
+            click("返回");
+            click("返回");
+        });
+        checks++;
+    }
+
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
 
     @Override public void onStart() {
@@ -42,6 +124,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                     "This runner is only for an emulator without an NFC adapter");
             check(CardStore.getCards(getTargetContext()).isEmpty(),
                     "Use a clean, isolated emulator; existing cards must be preserved");
+            checkSchedulePersistence();
             launch();
             runOnMainSync(() -> click(getTargetContext().getString(R.string.add_card)));
             runOnMainSync(() -> {
@@ -55,6 +138,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             check(cards.size() == 1 && cards.get(0).uid.length == 4, "Manual card saved");
             String id = cards.get(0).id;
             checks++;
+            checkWeeklyScheduleEditor(id);
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performLongClick());
             runOnMainSync(() -> {
                 field("nameInput").setText("Office updated");

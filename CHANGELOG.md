@@ -1,5 +1,11 @@
 # Changelog
 
+## Emula TW 1.0.7-wear-tw.2 (10009)
+
+- 新增自訂星期切換：可設定平日、週末、每天或自訂星期組合。
+- 修正重新開啟 App 時，定時切換的卡片可能被取消的問題。
+- 單次排程結束後保留設定時間，方便再次設定。
+
 ## Phone 1.0.53 (73)
 
 - Improved Raw mode compatibility with MIFARE readers on the Galaxy S24+ (SM-S926U1) running One UI 8. Emula verifies that Stop restores the original NFC routing.

@@ -75,7 +75,7 @@ android {
         applicationId = "io.github.xangin.emula.wear"
         minSdk = 35
         targetSdk = 36
-        versionCode = 10008
+        versionCode = 10009
         versionName = "1.0.7-wear"
         testInstrumentationRunner = "dev.dunno.emula.WatchFlowInstrumentation"
         buildConfigField("boolean", "MOTOROLA_ST_EXPERIMENT", "false")
@@ -95,7 +95,7 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            versionNameSuffix = "-tw.1"
+            versionNameSuffix = "-tw.2"
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
         }
